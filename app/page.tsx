@@ -3,36 +3,25 @@
 import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { supabase } from "@/lib/supabaseClient";
-
-type TaskRow = {
-  id: string;
-  content: string;
-  category: string | null;
-  priority: number;
-  starred: boolean;
-  status: "active" | "done" | "archived";
-  view: "today" | "week" | "month";
-};
+import {
+  CALORIE_TARGET,
+  LIFE_CATEGORIES,
+  type FinanceRow,
+  type GoalRow,
+  type HabitRow,
+  type JournalRow,
+  type NutritionRow,
+  type TaskRow,
+} from "@/lib/types";
 
 /* ------------------------------------------------------------------ */
-/*  MOCK DATA                                                          */
-/*  This is hard-coded for now. In Phase 2 it gets replaced by live   */
-/*  Supabase queries. The shapes here match the database schema.      */
+/*  DEFAULTS                                                           */
+/*  Not shown as data — used only to seed starter rows when a table   */
+/*  is empty, so a fresh database still fills the dashboard on one     */
+/*  click instead of staring back blank.                              */
 /* ------------------------------------------------------------------ */
 
-const FINANCE = { netWorth: 2481300, month: 184000, day: 56210 };
-
-const FINANCE_BARS = [
-  8, 10, 7, 12, 9, 14, 11, 16, 13, 18, 15, 20, 17, 22, 19, 24, 21, 26, 23, 28,
-];
-
-const KEY_TASKS = [
-  { id: 1, content: "Send investment proposal to client", category: "business" },
-  { id: 2, content: "Review Q3 portfolio for risk exposure", category: "finance" },
-  { id: 3, content: "Ship dashboard v1.1 nutrition fix", category: "products" },
-];
-
-const HABIT_GROUPS = [
+const DEFAULT_HABIT_GROUPS = [
   { name: "Morning", items: ["Warm-up", "Lift", "Stretch"] },
   { name: "Supplements", items: ["Creatine", "Omega-3", "Vit D", "Magnesium"] },
   { name: "Deep work", items: ["Scroll X", "Market research", "Ideate"] },
@@ -40,21 +29,15 @@ const HABIT_GROUPS = [
   { name: "Build", items: ["Portfolio", "Risk scan", "Dashboard"] },
 ];
 
-const KANBAN = {
-  today: ["Send investment proposal to client", "Review Q3 portfolio for risk exposure"],
-  week: ["Draft 3 X threads on AI agents", "Renew company compliance filing"],
-  month: ["Set up cold-storage wallet backup", "Outline follow-on finance video"],
-};
-
-const CATEGORIES = [
-  { key: "legal", note: "2 open" },
-  { key: "finance", note: "live · synced" },
-  { key: "content", note: "4 in pipeline" },
-  { key: "products", note: "1 shipping" },
-  { key: "opsec", note: "backup overdue", warn: true },
-  { key: "business", note: "3 opportunities" },
+const DEFAULT_GOALS = [
+  "Ship the OS mobile PWA",
+  "Publish 20 videos",
+  "Gym every day",
+  "Close 2 enterprise deals",
 ];
 
+// Calendar has no table in schema.sql yet, so it stays a static
+// placeholder until a calendar table lands in a later phase.
 const CALENDAR = [
   { time: "09:30", label: "Standup w/ team" },
   { time: "11:30", label: "Investor call — fund II" },
@@ -62,19 +45,18 @@ const CALENDAR = [
   { time: "16:30", label: "1:1 with editor" },
 ];
 
-const GOALS = [
-  "Ship the OS mobile PWA",
-  "Publish 20 videos",
-  "Gym every day",
-  "Close 2 enterprise deals",
-];
+/* ------------------------------------------------------------------ */
+/*  HELPERS                                                            */
+/* ------------------------------------------------------------------ */
 
-const MEALS = [
-  { meal: "Chicken & rice", calories: 550, protein: 46 },
-  { meal: "Greek yogurt + berries", calories: 210, protein: 18 },
-];
-
-const HEALTH = { calories: 760, protein: 64, target: 2040 };
+const todayISODate = () => new Date().toISOString().slice(0, 10);
+const startOfTodayISO = () => {
+  const d = new Date();
+  d.setHours(0, 0, 0, 0);
+  return d.toISOString();
+};
+const money = (n: number) =>
+  "$" + n.toLocaleString("en-US", { maximumFractionDigits: 0 });
 
 /* ------------------------------------------------------------------ */
 /*  SMALL UI HELPERS                                                   */
@@ -125,10 +107,23 @@ function Check({
 export default function Dashboard() {
   const router = useRouter();
   const [authed, setAuthed] = useState(false);
+
+  // Live data
   const [tasks, setTasks] = useState<TaskRow[]>([]);
+  const [habits, setHabits] = useState<HabitRow[]>([]);
+  const [goals, setGoals] = useState<GoalRow[]>([]);
+  const [finance, setFinance] = useState<FinanceRow[]>([]);
+  const [meals, setMeals] = useState<NutritionRow[]>([]);
+  const [journal, setJournal] = useState<JournalRow | null>(null);
+
+  // Local UI state
   const [newTask, setNewTask] = useState("");
+  const [newGoal, setNewGoal] = useState("");
+  const [logging, setLogging] = useState(false);
+  const [mealName, setMealName] = useState("");
+  const [mealCals, setMealCals] = useState("");
+  const [mealProtein, setMealProtein] = useState("");
   const [revealMoney, setRevealMoney] = useState(false);
-  const [done, setDone] = useState<Record<string, boolean>>({});
   const [ask, setAsk] = useState("");
 
   // --- Auth gate: redirect to /login if not signed in ---
@@ -138,10 +133,23 @@ export default function Dashboard() {
         router.replace("/login");
       } else {
         setAuthed(true);
-        loadTasks();
+        loadAll();
       }
     });
   }, [router]);
+
+  /* ----------------------------- loaders ----------------------------- */
+
+  async function loadAll() {
+    await Promise.all([
+      loadTasks(),
+      loadHabits(),
+      loadGoals(),
+      loadFinance(),
+      loadMeals(),
+      loadJournal(),
+    ]);
+  }
 
   async function loadTasks() {
     const { data } = await supabase
@@ -150,6 +158,50 @@ export default function Dashboard() {
       .order("priority", { ascending: false });
     if (data) setTasks(data as TaskRow[]);
   }
+
+  async function loadHabits() {
+    const { data } = await supabase
+      .from("habits")
+      .select("*")
+      .order("name", { ascending: true });
+    if (data) setHabits(data as HabitRow[]);
+  }
+
+  async function loadGoals() {
+    const { data } = await supabase
+      .from("goals")
+      .select("*")
+      .order("created_at", { ascending: true });
+    if (data) setGoals(data as GoalRow[]);
+  }
+
+  async function loadFinance() {
+    const { data } = await supabase
+      .from("finance")
+      .select("*")
+      .order("as_of", { ascending: true });
+    if (data) setFinance(data as FinanceRow[]);
+  }
+
+  async function loadMeals() {
+    const { data } = await supabase
+      .from("nutrition")
+      .select("*")
+      .gte("eaten_at", startOfTodayISO())
+      .order("eaten_at", { ascending: true });
+    if (data) setMeals(data as NutritionRow[]);
+  }
+
+  async function loadJournal() {
+    const { data } = await supabase
+      .from("journal")
+      .select("*")
+      .order("date", { ascending: false })
+      .limit(1);
+    if (data && data.length) setJournal(data[0] as JournalRow);
+  }
+
+  /* ----------------------------- tasks ----------------------------- */
 
   async function addTask(e: React.FormEvent) {
     e.preventDefault();
@@ -165,32 +217,146 @@ export default function Dashboard() {
     loadTasks();
   }
 
+  /* ----------------------------- habits ---------------------------- */
+
+  async function toggleHabit(h: HabitRow) {
+    await supabase
+      .from("habits")
+      .update({ completed: !h.completed, date: todayISODate() })
+      .eq("id", h.id);
+    loadHabits();
+  }
+
+  async function seedHabits() {
+    for (const group of DEFAULT_HABIT_GROUPS) {
+      const { data: parent } = await supabase
+        .from("habits")
+        .insert({ name: group.name })
+        .select("id")
+        .single();
+      if (!parent) continue;
+      await supabase
+        .from("habits")
+        .insert(
+          group.items.map((item) => ({ name: item, parent_id: parent.id }))
+        );
+    }
+    loadHabits();
+  }
+
+  /* ----------------------------- goals ----------------------------- */
+
+  async function addGoal(e: React.FormEvent) {
+    e.preventDefault();
+    const content = newGoal.trim();
+    if (!content) return;
+    setNewGoal("");
+    await supabase.from("goals").insert({ content, period: "month" });
+    loadGoals();
+  }
+
+  async function removeGoal(id: string) {
+    await supabase.from("goals").delete().eq("id", id);
+    loadGoals();
+  }
+
+  async function seedGoals() {
+    await supabase
+      .from("goals")
+      .insert(DEFAULT_GOALS.map((content) => ({ content, period: "month" })));
+    loadGoals();
+  }
+
+  /* --------------------------- nutrition --------------------------- */
+
+  async function addMeal(e: React.FormEvent) {
+    e.preventDefault();
+    const meal = mealName.trim();
+    if (!meal) return;
+    const calories = mealCals ? parseInt(mealCals, 10) : null;
+    const protein = mealProtein ? parseInt(mealProtein, 10) : null;
+    setMealName("");
+    setMealCals("");
+    setMealProtein("");
+    setLogging(false);
+    await supabase.from("nutrition").insert({ meal, calories, protein });
+    loadMeals();
+  }
+
+  /* ------------------------------ auth ----------------------------- */
+
   async function signOut() {
     await supabase.auth.signOut();
     router.replace("/login");
   }
 
+  /* --------------------------- derived ----------------------------- */
+
   const keyTasks = tasks.filter((t) => t.starred && t.status === "active");
 
-  const toggle = (key: string) =>
-    setDone((d) => ({ ...d, [key]: !d[key] }));
+  // Group habits: parents (parent_id null) hold the group name,
+  // children reference a parent. Completion is persisted per-row.
+  const habitGroups = useMemo(() => {
+    const parents = habits.filter((h) => h.parent_id === null);
+    return parents.map((p) => ({
+      id: p.id,
+      name: p.name,
+      items: habits.filter((h) => h.parent_id === p.id),
+    }));
+  }, [habits]);
+
+  const allHabitItems = useMemo(
+    () => habits.filter((h) => h.parent_id !== null),
+    [habits]
+  );
+  const habitPct =
+    allHabitItems.length === 0
+      ? 0
+      : Math.round(
+          (allHabitItems.filter((h) => h.completed).length /
+            allHabitItems.length) *
+            100
+        );
+
+  // Finance: read labelled rows; sparkline from net_worth history.
+  const financeByLabel = (label: string) => {
+    const rows = finance.filter((f) => f.label === label);
+    return rows.length ? rows[rows.length - 1].amount ?? 0 : 0;
+  };
+  const netWorth = financeByLabel("net_worth");
+  const monthChange = financeByLabel("month_change");
+  const dayChange = financeByLabel("day_change");
+  const netWorthHistory = finance
+    .filter((f) => f.label === "net_worth")
+    .map((f) => f.amount ?? 0);
+  const hasFinance = finance.length > 0;
+  const barMax = Math.max(1, ...netWorthHistory);
+
+  // Nutrition totals from today's meals.
+  const consumedCals = meals.reduce((s, m) => s + (m.calories ?? 0), 0);
+  const consumedProtein = meals.reduce((s, m) => s + (m.protein ?? 0), 0);
+  const kcalLeft = Math.max(CALORIE_TARGET - consumedCals, 0);
+
+  // Kanban columns from live tasks grouped by view.
+  const kanban = {
+    today: tasks.filter((t) => t.status === "active" && t.view === "today"),
+    week: tasks.filter((t) => t.status === "active" && t.view === "week"),
+    month: tasks.filter((t) => t.status === "active" && t.view === "month"),
+  };
+
+  // Brain categories: live counts of active tasks per category.
+  const categoryCounts = LIFE_CATEGORIES.map((key) => {
+    const n = tasks.filter(
+      (t) => t.status === "active" && t.category === key
+    ).length;
+    return { key, note: n ? `${n} open` : "clear", warn: false };
+  });
 
   const today = new Date().toLocaleDateString("en-US", {
     weekday: "long",
     month: "short",
     day: "numeric",
   });
-
-  const allHabits = useMemo(
-    () => HABIT_GROUPS.flatMap((g) => g.items.map((i) => `${g.name}:${i}`)),
-    []
-  );
-  const habitPct = Math.round(
-    (allHabits.filter((k) => done[k]).length / allHabits.length) * 100
-  );
-
-  const money = (n: number) =>
-    "$" + n.toLocaleString("en-US", { maximumFractionDigits: 0 });
 
   if (!authed) {
     return (
@@ -218,7 +384,7 @@ export default function Dashboard() {
       <div className="grid grid-cols-1 gap-3 lg:grid-cols-12">
         {/* LEFT COLUMN */}
         <div className="space-y-3 lg:col-span-3">
-          {/* Finance Pulse */}
+          {/* Finance Pulse — LIVE from Supabase */}
           <section className="panel">
             <PanelTitle
               right={
@@ -229,18 +395,34 @@ export default function Dashboard() {
             >
               Finance Pulse
             </PanelTitle>
-            <div className={revealMoney ? "" : "select-none blur-md"}>
-              <div className="text-3xl font-semibold text-acid">{money(FINANCE.netWorth)}</div>
-              <div className="mt-1 flex gap-4 text-[12px]">
-                <span className="text-acidDim">Month +{money(FINANCE.month)}</span>
-                <span className="text-acidDim">Today +{money(FINANCE.day)}</span>
-              </div>
-            </div>
-            <div className="mt-3 flex h-12 items-end gap-1">
-              {FINANCE_BARS.map((h, i) => (
-                <div key={i} className="flex-1 rounded-sm bg-acid/60" style={{ height: `${h * 3}%` }} />
-              ))}
-            </div>
+            {hasFinance ? (
+              <>
+                <div className={revealMoney ? "" : "select-none blur-md"}>
+                  <div className="text-3xl font-semibold text-acid">{money(netWorth)}</div>
+                  <div className="mt-1 flex gap-4 text-[12px]">
+                    <span className="text-acidDim">Month +{money(monthChange)}</span>
+                    <span className="text-acidDim">Today +{money(dayChange)}</span>
+                  </div>
+                </div>
+                {netWorthHistory.length > 1 && (
+                  <div className="mt-3 flex h-12 items-end gap-1">
+                    {netWorthHistory.map((h, i) => (
+                      <div
+                        key={i}
+                        className="flex-1 rounded-sm bg-acid/60"
+                        style={{ height: `${Math.round((h / barMax) * 100)}%` }}
+                      />
+                    ))}
+                  </div>
+                )}
+              </>
+            ) : (
+              <p className="py-1 text-[12px] text-muted">
+                No finance data yet. Add rows to the <code>finance</code> table
+                (labels <code>net_worth</code>, <code>month_change</code>,{" "}
+                <code>day_change</code>) to light this up.
+              </p>
+            )}
           </section>
 
           {/* Key Tasks — LIVE from Supabase */}
@@ -271,7 +453,7 @@ export default function Dashboard() {
             </form>
           </section>
 
-          {/* Daily Habits */}
+          {/* Daily Habits — LIVE from Supabase */}
           <section className="panel">
             <PanelTitle right={<span className="text-[11px] text-acid">{habitPct}%</span>}>
               Daily Habits
@@ -279,32 +461,42 @@ export default function Dashboard() {
             <div className="mb-3 h-1 w-full overflow-hidden rounded bg-line">
               <div className="h-full bg-acid transition-all" style={{ width: `${habitPct}%` }} />
             </div>
-            <div className="space-y-3">
-              {HABIT_GROUPS.map((g) => {
-                const keys = g.items.map((i) => `${g.name}:${i}`);
-                const n = keys.filter((k) => done[k]).length;
-                return (
-                  <div key={g.name}>
-                    <div className="mb-1 flex justify-between text-[11px] text-muted">
-                      <span className="uppercase tracking-wider">{g.name}</span>
-                      <span>{n}/{g.items.length}</span>
+            {habitGroups.length === 0 ? (
+              <div className="space-y-2">
+                <p className="text-[12px] text-muted">No habits yet.</p>
+                <button onClick={seedHabits} className="chip hover:text-acid">
+                  + Add starter habits
+                </button>
+              </div>
+            ) : (
+              <div className="space-y-3">
+                {habitGroups.map((g) => {
+                  const n = g.items.filter((h) => h.completed).length;
+                  return (
+                    <div key={g.id}>
+                      <div className="mb-1 flex justify-between text-[11px] text-muted">
+                        <span className="uppercase tracking-wider">{g.name}</span>
+                        <span>{n}/{g.items.length}</span>
+                      </div>
+                      {g.items.map((item) => (
+                        <Check
+                          key={item.id}
+                          checked={item.completed}
+                          onChange={() => toggleHabit(item)}
+                          label={item.name}
+                        />
+                      ))}
                     </div>
-                    {g.items.map((item) => {
-                      const k = `${g.name}:${item}`;
-                      return (
-                        <Check key={k} checked={!!done[k]} onChange={() => toggle(k)} label={item} />
-                      );
-                    })}
-                  </div>
-                );
-              })}
-            </div>
+                  );
+                })}
+              </div>
+            )}
           </section>
         </div>
 
         {/* CENTER COLUMN */}
         <div className="space-y-3 lg:col-span-5">
-          {/* Kanban */}
+          {/* Kanban — LIVE from tasks (grouped by view) */}
           <section className="panel">
             <PanelTitle>CRM · Kanban</PanelTitle>
             <div className="grid grid-cols-3 gap-2">
@@ -314,9 +506,12 @@ export default function Dashboard() {
                     {col === "today" ? "Today" : col === "week" ? "This week" : "This month"}
                   </div>
                   <div className="space-y-2">
-                    {KANBAN[col].map((c, i) => (
-                      <div key={i} className="rounded border border-line bg-panel p-2 text-[12px] text-ghost">
-                        {c}
+                    {kanban[col].length === 0 && (
+                      <div className="text-[11px] text-muted">—</div>
+                    )}
+                    {kanban[col].map((t) => (
+                      <div key={t.id} className="rounded border border-line bg-panel p-2 text-[12px] text-ghost">
+                        {t.content}
                       </div>
                     ))}
                   </div>
@@ -325,11 +520,11 @@ export default function Dashboard() {
             </div>
           </section>
 
-          {/* Brain — life categories */}
+          {/* Brain — life categories, LIVE counts from tasks */}
           <section className="panel">
             <PanelTitle>Brain · Life Categories</PanelTitle>
             <div className="grid grid-cols-2 gap-2">
-              {CATEGORIES.map((c) => (
+              {categoryCounts.map((c) => (
                 <div
                   key={c.key}
                   className={`rounded border bg-panel2 p-3 ${
@@ -345,7 +540,7 @@ export default function Dashboard() {
             </div>
           </section>
 
-          {/* Journal */}
+          {/* Journal — latest entry from Supabase (voice capture lands in Phase 4) */}
           <section className="panel">
             <PanelTitle>Journal</PanelTitle>
             <button className="mb-3 flex w-full items-center justify-center gap-2 rounded border border-acid/40 bg-acid/5 py-2 text-[12px] text-acid hover:bg-acid/10">
@@ -353,16 +548,30 @@ export default function Dashboard() {
               Hold to voice-note your day
             </button>
             <div className="text-[11px] text-muted">
-              <div className="mb-1 uppercase tracking-wider">Yesterday</div>
-              Strong creative output in the morning; closed the client call well.
-              Energy dipped after a late lunch — note the carb crash pattern.
+              {journal ? (
+                <>
+                  <div className="mb-1 uppercase tracking-wider">
+                    {new Date(journal.date).toLocaleDateString("en-US", {
+                      weekday: "long",
+                      month: "short",
+                      day: "numeric",
+                    })}
+                  </div>
+                  {journal.ai_summary || journal.raw_transcript || "—"}
+                </>
+              ) : (
+                <>
+                  <div className="mb-1 uppercase tracking-wider">No entries yet</div>
+                  Your journal is empty. Voice capture arrives in Phase 4.
+                </>
+              )}
             </div>
           </section>
         </div>
 
         {/* RIGHT COLUMN */}
         <div className="space-y-3 lg:col-span-4">
-          {/* Calendar */}
+          {/* Calendar (static until a calendar table exists) */}
           <section className="panel">
             <PanelTitle right={<span className="h-1.5 w-1.5 rounded-full bg-acid" />}>
               Calendar · Today
@@ -377,36 +586,97 @@ export default function Dashboard() {
             </div>
           </section>
 
-          {/* Goals */}
+          {/* Goals — LIVE from Supabase */}
           <section className="panel">
             <PanelTitle>Goals · This Month</PanelTitle>
-            <ol className="space-y-1.5">
-              {GOALS.map((g, i) => (
-                <li key={i} className="flex gap-2 text-[13px] text-ghost">
-                  <span className="text-acidDim">{i + 1}</span>
-                  {g}
-                </li>
-              ))}
-            </ol>
+            {goals.length === 0 ? (
+              <div className="space-y-2">
+                <p className="text-[12px] text-muted">No goals yet.</p>
+                <button onClick={seedGoals} className="chip hover:text-acid">
+                  + Add starter goals
+                </button>
+              </div>
+            ) : (
+              <ol className="space-y-1.5">
+                {goals.map((g, i) => (
+                  <li key={g.id} className="group flex items-center gap-2 text-[13px] text-ghost">
+                    <span className="text-acidDim">{i + 1}</span>
+                    <span className="flex-1">{g.content}</span>
+                    <button
+                      onClick={() => removeGoal(g.id)}
+                      className="text-[11px] text-muted opacity-0 transition hover:text-acid group-hover:opacity-100"
+                      aria-label="Remove goal"
+                    >
+                      ✕
+                    </button>
+                  </li>
+                ))}
+              </ol>
+            )}
+            <form onSubmit={addGoal} className="mt-3 flex gap-2">
+              <input
+                value={newGoal}
+                onChange={(e) => setNewGoal(e.target.value)}
+                placeholder="+ add a goal"
+                className="flex-1 rounded border border-line bg-panel2 px-2 py-1 text-[12px] text-ghost outline-none placeholder:text-muted focus:border-acid/50"
+              />
+              <button className="chip hover:text-acid">Add</button>
+            </form>
           </section>
 
-          {/* Nutrition */}
+          {/* Nutrition — LIVE from Supabase */}
           <section className="panel">
-            <PanelTitle right={<button className="chip hover:text-acid">+ Log</button>}>
+            <PanelTitle
+              right={
+                <button onClick={() => setLogging((v) => !v)} className="chip hover:text-acid">
+                  {logging ? "Close" : "+ Log"}
+                </button>
+              }
+            >
               Nutrition
             </PanelTitle>
+            {logging && (
+              <form onSubmit={addMeal} className="mb-3 space-y-2">
+                <input
+                  value={mealName}
+                  onChange={(e) => setMealName(e.target.value)}
+                  placeholder="meal"
+                  className="w-full rounded border border-line bg-panel2 px-2 py-1 text-[12px] text-ghost outline-none placeholder:text-muted focus:border-acid/50"
+                />
+                <div className="flex gap-2">
+                  <input
+                    value={mealCals}
+                    onChange={(e) => setMealCals(e.target.value)}
+                    inputMode="numeric"
+                    placeholder="kcal"
+                    className="w-full rounded border border-line bg-panel2 px-2 py-1 text-[12px] text-ghost outline-none placeholder:text-muted focus:border-acid/50"
+                  />
+                  <input
+                    value={mealProtein}
+                    onChange={(e) => setMealProtein(e.target.value)}
+                    inputMode="numeric"
+                    placeholder="protein g"
+                    className="w-full rounded border border-line bg-panel2 px-2 py-1 text-[12px] text-ghost outline-none placeholder:text-muted focus:border-acid/50"
+                  />
+                  <button className="chip hover:text-acid">Add</button>
+                </div>
+              </form>
+            )}
             <div className="space-y-1">
-              {MEALS.map((m, i) => (
-                <div key={i} className="flex items-center justify-between rounded border border-line bg-panel2 px-2 py-1.5 text-[12px]">
+              {meals.length === 0 && (
+                <p className="py-1 text-[12px] text-muted">Nothing logged today.</p>
+              )}
+              {meals.map((m) => (
+                <div key={m.id} className="flex items-center justify-between rounded border border-line bg-panel2 px-2 py-1.5 text-[12px]">
                   <span className="text-ghost">{m.meal}</span>
-                  <span className="text-muted">{m.calories} kcal · {m.protein}p</span>
+                  <span className="text-muted">{m.calories ?? 0} kcal · {m.protein ?? 0}p</span>
                 </div>
               ))}
             </div>
             <div className="mt-3 grid grid-cols-3 gap-2 text-center">
-              <Stat n={HEALTH.calories} label="kcal" />
-              <Stat n={HEALTH.protein} label="protein g" />
-              <Stat n={HEALTH.target} label="kcal left" />
+              <Stat n={consumedCals} label="kcal" />
+              <Stat n={consumedProtein} label="protein g" />
+              <Stat n={kcalLeft} label="kcal left" />
             </div>
           </section>
         </div>

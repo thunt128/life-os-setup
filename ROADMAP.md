@@ -23,12 +23,23 @@ time. **Phase 1 is done** — the rest we build together, checking in before eac
 > Right now the dashboard shows hard-coded sample data so you can see and feel
 > the interface. The next phases make it real.
 
-### Phase 2 — Database + Auth (live data)
-1. Create a free Supabase project.
-2. Run `supabase/schema.sql` in the Supabase SQL editor.
-3. Add a password-protected login (Supabase Auth).
-4. Replace the mock data in `app/page.tsx` with live queries.
-5. Make tasks/habits/goals actually save when you check or add them.
+### Phase 2 — Database + Auth (live data) ✅ (app side done)
+1. Create a free Supabase project. _(you do this in Supabase)_
+2. Run `supabase/schema.sql` in the Supabase SQL editor. _(you do this in Supabase)_
+3. ✅ Password-protected login (Supabase Auth) — `app/login/page.tsx`, auth gate in `app/page.tsx`.
+4. ✅ Replaced the mock data in `app/page.tsx` with live queries:
+   - **Finance Pulse** ← `finance` (labels `net_worth` / `month_change` / `day_change`; sparkline from `net_worth` history).
+   - **Key Tasks** ← starred, active `tasks`.
+   - **Daily Habits** ← `habits` (parent groups + children, per-row `completed`).
+   - **CRM · Kanban** ← active `tasks` grouped by `view` (today/week/month).
+   - **Brain · Life Categories** ← live active-task counts per category.
+   - **Goals** ← `goals` (period `month`).
+   - **Nutrition** ← today's `nutrition` rows; totals computed client-side.
+   - **Journal** ← latest `journal` entry (voice capture still Phase 4).
+   - _Calendar stays static — no calendar table in the schema yet._
+5. ✅ Tasks, habits, goals, and meals save on add / check. Empty tables
+   offer one-click "Add starter habits / goals" seeding so a fresh
+   database still fills the dashboard.
 
 ### Phase 3 — AI features (Claude)
 - Classify a new task into a category + priority.
