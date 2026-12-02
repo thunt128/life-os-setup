@@ -23,12 +23,20 @@ time. **Phase 1 is done** — the rest we build together, checking in before eac
 > Right now the dashboard shows hard-coded sample data so you can see and feel
 > the interface. The next phases make it real.
 
-### Phase 2 — Database + Auth (live data)
-1. Create a free Supabase project.
-2. Run `supabase/schema.sql` in the Supabase SQL editor.
-3. Add a password-protected login (Supabase Auth).
-4. Replace the mock data in `app/page.tsx` with live queries.
-5. Make tasks/habits/goals actually save when you check or add them.
+### ✅ Phase 2 — Database + Auth (live data) (DONE)
+1. Create a free Supabase project. *(you do this — add the keys to `.env.local`)*
+2. Run `supabase/schema.sql` in the Supabase SQL editor. *(you do this once)*
+3. ✅ Password-protected login (Supabase Auth) — `app/login/page.tsx` + an
+   auth gate on the dashboard that redirects signed-out users to `/login`.
+4. ✅ The dashboard reads live Supabase data: Key Tasks, Finance Pulse,
+   Daily Habits, the CRM Kanban (from `tasks.view`), the Brain category
+   counts, Goals, Nutrition + health totals, and the latest Journal entry.
+5. ✅ Writes persist: adding a key task or goal, checking off a habit, and
+   logging a meal all save straight to Supabase.
+
+> Calendar stays a placeholder — it has no table in `schema.sql` yet and
+> will come from a calendar integration in a later phase. The voice-note
+> button and the bottom **Ask** bar are still Phase 3/4 stubs.
 
 ### Phase 3 — AI features (Claude)
 - Classify a new task into a category + priority.
